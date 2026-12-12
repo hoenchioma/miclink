@@ -1,0 +1,6 @@
+windows/dist/
+receiver/build/
+receiver/dist/
+release/
+*.ico
+__pycache__/
