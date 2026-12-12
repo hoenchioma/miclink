@@ -25,7 +25,7 @@ namespace MicLinkSetup
 {
     internal static class Setup
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public const string Url = "https://github.com/hoenchioma/miclink";
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MicLink";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -128,7 +128,7 @@ namespace MicLinkSetup
             title.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold);
             var body = new Label
             {
-                Text = "Sends this PC's microphone to a Steam Deck or Steam Machine over Tailscale, " +
+                Text = "Sends this PC's microphone to a Steam Deck or Steam Machine over your network, " +
                        "so games and voice chat there can hear you while you stream with Steam Link.\n\n" +
                        "Installs for your user only (no admin rights needed).",
                 Location = new Point(16, 50), Size = new Size(408, 80)

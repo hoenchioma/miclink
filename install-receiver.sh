@@ -70,14 +70,10 @@ systemctl --user enable --now "$SERVICE"
 sleep 2
 
 if systemctl --user is-active --quiet "$SERVICE"; then
-    say "MicLink receiver is running."
-    TS_IP="$(ip -4 -o addr show tailscale0 2>/dev/null | awk '{print $4}' | cut -d/ -f1)"
-    if [ -n "$TS_IP" ]; then
-        echo "    Listening on Tailscale address $TS_IP, UDP port 47800."
-        echo "    In the MicLink tray app on your PC, set Receiver to: $(uname -n) (or $TS_IP)"
-    else
-        echo "    Tailscale (tailscale0) is not up yet; the receiver will start listening as soon as it is."
-    fi
+    say "MicLink receiver is running (UDP port 47800)."
+    echo "    In the MicLink tray app on your PC, set Receiver to one of these:"
+    echo "      $(uname -n).local"
+    ip -4 -o addr show scope global 2>/dev/null | awk '{split($4, a, "/"); printf "      %-16s (%s)\n", a[1], $2}'
     echo "    Logs: journalctl --user -f _COMM=python3   |   Uninstall: bash install-receiver.sh --uninstall"
 else
     echo "The service did not start. See: journalctl --user -u $SERVICE" >&2

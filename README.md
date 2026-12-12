@@ -8,14 +8,13 @@ SteamOS doesn't create a "Steam Streaming Microphone" like Windows hosts do, so 
 and voice chat on the Deck see **"No input devices detected"**.
 
 MicLink adds that missing piece. A small tray app on Windows sends your mic over
-[Tailscale](https://tailscale.com), and a background service on the SteamOS device
-turns it into a normal input device called **"&lt;your PC&gt; Mic"** that Steam, games and
+your network, and a background service on the SteamOS device turns it into a normal input device called **"&lt;your PC&gt; Mic"** that Steam, games and
 voice chat can use.
 
 ```
  Windows PC                                         Steam Deck / Steam Machine
-┌──────────────────────────┐      Tailscale        ┌────────────────────────────────┐
-│ mic ──► MicLink tray app │ ───── UDP 47800 ────► │ MicLink receiver (Flatpak)     │
+┌──────────────────────────┐   home network or     ┌────────────────────────────────┐
+│ mic ──► MicLink tray app │ ── VPN, UDP 47800 ──► │ MicLink receiver (Flatpak)     │
 │        (starts with      │   48 kHz mono, 10 ms  │  └─► RNNoise (optional)        │
 │         Steam Link)      │                       │      └─► "<PC name> Mic" input │
 └──────────────────────────┘                       └────────────────────────────────┘
@@ -33,19 +32,23 @@ voice chat can use.
   completely between words (−38 dB → silent) while keeping the voice level within 1 dB.
 - **Mic choice** – follow the Windows default mic, or pick one; if your pick is
   unplugged it falls back to the default and switches back when it returns.
-- **Low latency** – about 50–70 ms mouth-to-game on a direct Tailscale connection.
+- **Low latency** – roughly 50–70 ms mouth-to-game on a home network.
 - **Mute hotkey** – <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>M</kbd>, with a short beep.
 - **Leaves SteamOS alone** – everything installs into your home folder as a Flatpak plus a
   user service. No `sudo`, no read-only-filesystem changes, survives SteamOS updates.
-- **Private** – the receiver only listens on the Tailscale interface and only accepts
-  Tailscale addresses, so nothing on your local network can feed it audio.
+- **Stays private** – the receiver only accepts audio from private network addresses
+  (your home network, or a VPN such as Tailscale), never from the open internet, and can
+  be locked down to a single network or interface.
 
 ## Requirements
 
 - **Windows 10/11** PC (uses the .NET Framework 4.8 that ships with Windows).
 - **SteamOS 3** device (Steam Deck, Steam Machine) – or any Linux desktop with PipeWire and Flatpak.
-- **[Tailscale](https://tailscale.com)** on both, signed in to the same tailnet.
-  (Steam Link itself doesn't need it; MicLink uses it so the mic link works at home and away.)
+- Both on the **same network** (e.g. your home Wi-Fi/Ethernet), or connected through a VPN.[^away]
+
+[^away]: To use MicLink away from home, the easiest option is [Tailscale](https://tailscale.com):
+    install it on both devices, then use the Deck's Tailscale name or `100.x.y.z` address as the
+    receiver. Any VPN that puts both devices on a private network works the same way.
 
 ## Install
 
@@ -59,7 +62,8 @@ curl -fsSL https://github.com/hoenchioma/miclink/releases/latest/download/instal
 
 This installs the receiver Flatpak (and, if needed, its runtime from Flathub) for your
 user only, sets it up as a background service that also runs in Game Mode, and prints the
-name to use on your PC. You can go back to Game Mode afterwards.
+addresses you can use on your PC (e.g. `steamdeck.local` or `192.168.1.50`). You can go
+back to Game Mode afterwards.
 
 <details>
 <summary>Prefer to download first?</summary>
@@ -77,10 +81,10 @@ bash install-receiver.sh ./miclink-receiver.flatpak
 1. Download **`MicLink-Setup.exe`** from the [latest release](https://github.com/hoenchioma/miclink/releases/latest) and run it.
    No admin rights are needed. Windows SmartScreen may warn because the app isn't
    code-signed: click **More info → Run anyway**.
-2. Find the MicLink microphone icon in the system tray (it may be under the **^** arrow).
-   Left-click it to open **Settings** and set **Receiver** to your device's Tailscale name
-   (the installer on the Deck printed it, e.g. `steamdeck` or `steammachine`) or its
-   Tailscale IP. Click **Save**.
+2. On first start MicLink opens **Settings**. Set **Receiver** to one of the addresses the
+   Deck's installer printed – its name with `.local` (e.g. `steamdeck.local`) or its IP
+   address (e.g. `192.168.1.50`; on the Deck: *Settings → Internet* shows it). Click **Save**.
+   The microphone icon lives in the system tray (it may be under the **^** arrow).
 
 A portable `MicLink.exe` is also attached to each release if you'd rather not install.
 
@@ -107,7 +111,7 @@ Settings… · Start with Windows · About · Exit.
 **Settings (left-click):**
 
 - **Display name** – shown on the receiver as "&lt;name&gt; Mic". Empty = your PC's name.
-- **Receiver** – Tailscale name or IP of the Deck / Steam Machine.
+- **Receiver** – IP address or name of the Deck / Steam Machine (`192.168.1.50`, `steamdeck.local`, a Tailscale name, …).
 - **Microphone** – same choice as the menu.
 - **Trigger programs** – one per line (e.g. `SteamLink.exe`, `Moonlight.exe`); use the
   drop-down + **Add** to pick from running programs.
@@ -138,24 +142,27 @@ systemctl --user restart miclink-receiver
   and your friends get an echo.
 - **A game doesn't see the mic?** Some games only look for microphones when they start.
   Connect Steam Link first (the mic appears within a second), *then* launch the game.
-- **No device on the Deck?** Check the tray icon is green and its tooltip shows the right
-  receiver. On the Deck: `journalctl --user -f _COMM=python3` shows connections, and
+- **No device on the Deck?** Check the tray icon is green (orange means it can't find the
+  receiver – hover for details) and that both devices are on the same network. If
+  `steamdeck.local` doesn't resolve, use the IP address instead. On the Deck: `journalctl --user -f _COMM=python3` shows connections, and
   `systemctl --user status miclink-receiver` shows the service.
 - **Test without a mic:** `python3 tools/test-sender.py <receiver>` plays a tone through
   the receiver.
-- **Not using Tailscale?** The receiver can listen on another interface (only do this on a
-  network you trust):
-  `flatpak override --user --env=MICLINK_IFACE=wlan0 --env=MICLINK_ALLOW=192.168.0.0/16 io.github.hoenchioma.MicLink`,
-  then restart the service.
+- **Lock it down:** by default anyone on your private network could send audio to the
+  receiver. To accept only your Tailscale devices, or only one subnet:
+  `flatpak override --user --env=MICLINK_IFACE=tailscale0 --env=MICLINK_ALLOW=100.64.0.0/10 io.github.hoenchioma.MicLink`
+  (or e.g. `--env=MICLINK_ALLOW=192.168.1.0/24`), then `systemctl --user restart miclink-receiver`.
 
 | Receiver setting (env var) | Default | |
 |---|---|---|
 | `MICLINK_PORT` | `47800` | UDP port |
-| `MICLINK_IFACE` | `tailscale0` | Interface whose IPv4 address it binds to |
-| `MICLINK_ALLOW` | `100.64.0.0/10` | Comma-separated sender networks to accept |
+| `MICLINK_IFACE` | *(all)* | Only listen on this interface (e.g. `tailscale0`, `wlan0`) |
+| `MICLINK_ALLOW` | private ranges¹ | Comma-separated sender networks to accept |
 | `MICLINK_GRACE` | `60` | Seconds to keep the device after the sender stops |
 | `MICLINK_VAD_THRESHOLD` | `60` | RNNoise voice threshold (%) |
 | `MICLINK_VAD_GRACE` | `200` | RNNoise voice grace period (ms) |
+
+¹ `10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10` (Tailscale/CGNAT), `127.0.0.0/8`.
 
 ## Uninstall
 

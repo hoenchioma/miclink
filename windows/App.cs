@@ -25,7 +25,7 @@ namespace MicLink
     {
         public bool Enabled = true;
         public bool Muted = false;
-        public string Host = "steammachine";
+        public string Host = "";                   // receiver IP or name; set in Settings
         public int Port = 47800;
         public string DisplayName = "";            // empty = PC name
         public bool FollowDefault = true;
@@ -190,6 +190,7 @@ namespace MicLink
             tick.Tick += (s, e) => Update();
             tick.Start();
             Update();
+            if (cfg.Host.Length == 0) ShowSettings();   // first run: ask where to send
         }
 
         public Config Cfg { get { return cfg; } }
@@ -239,12 +240,15 @@ namespace MicLink
             bool restart = streamer != null && (!shouldSend || want == null || streamer.DeviceId != want.Id || !streamer.IsAlive);
             if (restart) { StopStreamer(); }
 
-            if (shouldSend && want != null && streamer == null && DateTime.UtcNow >= retryAfter)
+            if (shouldSend && cfg.Host.Length == 0) problem = "No receiver set - left-click to open Settings";
+            if (shouldSend && want != null && cfg.Host.Length > 0 && streamer == null && DateTime.UtcNow >= retryAfter)
             {
                 currentMic = want;
                 streamer = new Streamer(want.Id, cfg.Host, cfg.Port, () => cfg.EffectiveName, () => cfg.Muted, () => cfg.NoiseSuppression);
                 streamer.Start();
             }
+            if (streamer != null && streamer.Unresolved && problem == null)
+                problem = "Can't find receiver '" + cfg.Host + "' - check the name/IP in Settings";
             if (streamer != null && streamer.Error != null)
             {
                 problem = "Mic error: " + streamer.Error;
@@ -438,8 +442,9 @@ namespace MicLink
             name.SetBounds(14, y, 430, 24); name.Text = c.DisplayName;
             SetCue(name, "Default: " + DefaultName()); Controls.Add(name); y += 36;
 
-            AddLabel("Receiver (Tailscale name or IP)", y); y += 20;
-            host.SetBounds(14, y, 430, 24); host.Text = c.Host; Controls.Add(host); y += 36;
+            AddLabel("Receiver: IP address or name of the Steam Deck / Steam Machine", y); y += 20;
+            host.SetBounds(14, y, 430, 24); host.Text = c.Host;
+            SetCue(host, "e.g. 192.168.1.50, steamdeck.local, or a Tailscale name"); Controls.Add(host); y += 36;
 
             AddLabel("Microphone", y); y += 20;
             micBox.DropDownStyle = ComboBoxStyle.DropDownList; micBox.SetBounds(14, y, 430, 24);
@@ -530,7 +535,7 @@ namespace MicLink
         {
             var c = app.Cfg;
             c.DisplayName = name.Text.Trim();
-            c.Host = host.Text.Trim().Length > 0 ? host.Text.Trim() : "steammachine";
+            c.Host = host.Text.Trim();
             c.Triggers = triggers.Lines.Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
             if (c.Triggers.Count == 0) c.Triggers.Add("SteamLink.exe");
             c.NoiseSuppression = noise.Checked;
@@ -551,7 +556,7 @@ namespace MicLink
 
     internal static class Program
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public const string Url = "https://github.com/hoenchioma/miclink";
 
         [STAThread]

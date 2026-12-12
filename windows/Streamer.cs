@@ -57,9 +57,13 @@ namespace MicLink
             thread.Start();
         }
 
+        DateTime lastFail = DateTime.MinValue;
+        public volatile bool Unresolved;     // receiver name could not be found
+
         bool Resolve()
         {
             if (target != null && (DateTime.UtcNow - lastResolve).TotalSeconds < 30) return true;
+            if (target == null && (DateTime.UtcNow - lastFail).TotalSeconds < 5) return false;   // back off
             try
             {
                 IPAddress ip;
@@ -69,12 +73,13 @@ namespace MicLink
                     foreach (var a in Dns.GetHostAddresses(host))
                         if (a.AddressFamily == AddressFamily.InterNetwork) { ip = a; break; }
                 }
-                if (ip == null) return target != null;
+                if (ip == null) { lastFail = DateTime.UtcNow; Unresolved = target == null; return target != null; }
                 target = new IPEndPoint(ip, port);
                 lastResolve = DateTime.UtcNow;
+                Unresolved = false;
                 return true;
             }
-            catch { return target != null; }
+            catch { lastFail = DateTime.UtcNow; Unresolved = target == null; return target != null; }
         }
 
         void Send(byte type, byte[] payload, int len)

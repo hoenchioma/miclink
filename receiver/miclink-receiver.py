@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """MicLink receiver - https://github.com/hoenchioma/miclink (GPL-3.0)
 
-Listens for microphone audio sent by the MicLink tray app over Tailscale and
-exposes each sender as a PipeWire input device named "<display name> Mic".
+Listens for microphone audio sent by the MicLink tray app (over the local
+network, Tailscale or any VPN) and exposes each sender as a PipeWire input device named "<display name> Mic".
 The device appears when a sender connects and is removed after a grace
 period with no packets (default 60 s).
 
@@ -35,9 +35,14 @@ import time
 
 PORT = int(os.environ.get("MICLINK_PORT", "47800"))
 GRACE_SECONDS = float(os.environ.get("MICLINK_GRACE", "60"))
-IFACE = os.environ.get("MICLINK_IFACE", "tailscale0")
-ALLOWED_NETS = [ipaddress.ip_network(n) for n in
-                os.environ.get("MICLINK_ALLOW", "100.64.0.0/10").split(",")]
+# Default: listen on every interface, but only accept senders on private
+# networks (home LAN ranges, link-local, Tailscale/CGNAT, loopback), never the
+# open internet. MICLINK_IFACE=tailscale0 restricts it to a single interface.
+IFACE = os.environ.get("MICLINK_IFACE", "").strip()
+PRIVATE_NETS = ("10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,"
+                "100.64.0.0/10,127.0.0.0/8")
+ALLOWED_NETS = [ipaddress.ip_network(n.strip()) for n in
+                os.environ.get("MICLINK_ALLOW", PRIVATE_NETS).split(",") if n.strip()]
 
 MAGIC = b"MLNK"
 HEADER = struct.Struct("<4sBBHII")
@@ -304,11 +309,13 @@ def main():
 
     signal.signal(signal.SIGTERM, shutdown)
     signal.signal(signal.SIGINT, shutdown)
-    log(f"MicLink receiver starting (port {PORT}, interface {IFACE}, grace {GRACE_SECONDS:.0f}s)")
+    log(f"MicLink receiver starting (port {PORT}, interface {IFACE or 'all'}, "
+        f"accepting {', '.join(str(n) for n in ALLOWED_NETS)}, grace {GRACE_SECONDS:.0f}s)")
 
     while True:
-        # (Re)bind to the Tailscale address so LAN packets never reach us.
-        ip = iface_ipv4(IFACE)
+        # Bind to all interfaces, or (re)bind to one interface's address if
+        # MICLINK_IFACE is set (e.g. tailscale0), following address changes.
+        ip = iface_ipv4(IFACE) if IFACE else "0.0.0.0"
         if ip != bound_ip:
             if sock:
                 sock.close()
