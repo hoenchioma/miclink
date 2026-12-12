@@ -29,7 +29,8 @@ def main():
     a = ap.parse_args()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    target = (socket.gethostbyname(a.host), a.port)
+    # getaddrinfo (not gethostbyname) so .local names resolve via mDNS on Windows too
+    target = socket.getaddrinfo(a.host, a.port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
     session, seq = random.getrandbits(32), 0
     flags = 1 if a.denoise else 0
 
