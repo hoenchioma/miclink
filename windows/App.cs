@@ -25,7 +25,8 @@ namespace MicLink
     {
         public bool Enabled = true;
         public bool Muted = false;
-        public string Host = "";                   // receiver IP or name; set in Settings
+        public string Host = "";                   // receiver IPs or names, comma-separated; set in Settings
+        public string Active = "";                 // which of them to send to (tray menu "Send to")
         public int Port = 47800;
         public string DisplayName = "";            // empty = PC name
         public bool FollowDefault = true;
@@ -49,6 +50,24 @@ namespace MicLink
         }
 
         static string FilePath { get { return Path.Combine(Dir, "config.ini"); } }
+
+        public static string[] SplitHosts(string hosts)
+        {
+            return (hosts ?? "").Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        public string[] Receivers { get { return SplitHosts(Host); } }
+
+        /// <summary>The receiver to send to: the one picked in the tray menu, else the first listed.</summary>
+        public string ActiveHost
+        {
+            get
+            {
+                var all = Receivers;
+                foreach (var h in all) if (string.Equals(h, Active, StringComparison.OrdinalIgnoreCase)) return h;
+                return all.Length > 0 ? all[0] : "";
+            }
+        }
 
         public string EffectiveName
         {
@@ -75,6 +94,7 @@ namespace MicLink
                         case "Enabled": c.Enabled = v == "true"; break;
                         case "Muted": c.Muted = v == "true"; break;
                         case "Host": c.Host = v; break;
+                        case "Active": c.Active = v; break;
                         case "Port": int.TryParse(v, out c.Port); break;
                         case "DisplayName": c.DisplayName = v; break;
                         case "FollowDefault": c.FollowDefault = v == "true"; break;
@@ -102,6 +122,7 @@ namespace MicLink
                     "Enabled=" + (Enabled ? "true" : "false"),
                     "Muted=" + (Muted ? "true" : "false"),
                     "Host=" + Host,
+                    "Active=" + Active,
                     "Port=" + Port,
                     "DisplayName=" + DisplayName,
                     "FollowDefault=" + (FollowDefault ? "true" : "false"),
@@ -228,6 +249,7 @@ namespace MicLink
         public void Update()
         {
             problem = null;
+            string target = cfg.ActiveHost;
             triggerFound = cfg.AlwaysSend ? "always on" : RunningTrigger();
             bool shouldSend = cfg.Enabled && triggerFound != null;
             MicInfo want = null;
@@ -237,18 +259,19 @@ namespace MicLink
                 if (want == null && problem == null) problem = "No microphone found";
             }
 
-            bool restart = streamer != null && (!shouldSend || want == null || streamer.DeviceId != want.Id || !streamer.IsAlive);
+            bool restart = streamer != null && (!shouldSend || want == null || streamer.DeviceId != want.Id ||
+                                                streamer.Host != target || !streamer.IsAlive);
             if (restart) { StopStreamer(); }
 
-            if (shouldSend && cfg.Host.Length == 0) problem = "No receiver set - left-click to open Settings";
-            if (shouldSend && want != null && cfg.Host.Length > 0 && streamer == null && DateTime.UtcNow >= retryAfter)
+            if (shouldSend && target.Length == 0) problem = "No receiver set - left-click to open Settings";
+            if (shouldSend && want != null && target.Length > 0 && streamer == null && DateTime.UtcNow >= retryAfter)
             {
                 currentMic = want;
-                streamer = new Streamer(want.Id, cfg.Host, cfg.Port, () => cfg.EffectiveName, () => cfg.Muted, () => cfg.NoiseSuppression);
+                streamer = new Streamer(want.Id, target, cfg.Port, () => cfg.EffectiveName, () => cfg.Muted, () => cfg.NoiseSuppression);
                 streamer.Start();
             }
             if (streamer != null && streamer.Unresolved && problem == null)
-                problem = "Can't find receiver '" + cfg.Host + "' - check the name/IP in Settings";
+                problem = "Can't find receiver '" + streamer.Host + "' - check the name/IP in Settings";
             if (streamer != null && streamer.Error != null)
             {
                 problem = "Mic error: " + streamer.Error;
@@ -265,7 +288,7 @@ namespace MicLink
                 state = TrayState.Sending;
                 StatusText = "Sending " + (currentMic != null ? currentMic.Name : "mic") +
                              (usingFallback ? " (fallback)" : cfg.FollowDefault ? " (Windows default)" : " (manual)") +
-                             " to " + cfg.Host + (cfg.NoiseSuppression ? " | noise suppression on" : "");
+                             " to " + target + (cfg.NoiseSuppression ? " | noise suppression on" : "");
             }
             if (StatusText != lastLogged) { Config.Log(StatusText); lastLogged = StatusText; }
             tray.Icon = icons[state];
@@ -335,6 +358,21 @@ namespace MicLink
             if (!cfg.FollowDefault && !manualListed && cfg.ManualMicName.Length > 0)
                 mic.DropDownItems.Add(new ToolStripMenuItem(cfg.ManualMicName + " (not connected)") { Checked = true, Enabled = false });
             m.Items.Add(mic);
+
+            var receivers = cfg.Receivers;
+            if (receivers.Length > 1)
+            {
+                var to = new ToolStripMenuItem("Send to");
+                string active = cfg.ActiveHost;
+                foreach (var h in receivers)
+                {
+                    var host = h;
+                    var item = new ToolStripMenuItem(host) { Checked = host == active };
+                    item.Click += (s, e) => { cfg.Active = host; cfg.Save(); Update(); };
+                    to.DropDownItems.Add(item);
+                }
+                m.Items.Add(to);
+            }
 
             var ns = new ToolStripMenuItem("Noise suppression (RNNoise)") { Checked = cfg.NoiseSuppression };
             ns.Click += (s, e) => { cfg.NoiseSuppression = !cfg.NoiseSuppression; cfg.Save(); Update(); };
@@ -442,9 +480,9 @@ namespace MicLink
             name.SetBounds(14, y, 430, 24); name.Text = c.DisplayName;
             SetCue(name, "Default: " + DefaultName()); Controls.Add(name); y += 36;
 
-            AddLabel("Receiver: IP address or name of the Steam Deck / Steam Machine", y); y += 20;
+            AddLabel("Receivers: Steam Deck / Steam Machine IPs or names (comma-separated)", y); y += 20;
             host.SetBounds(14, y, 430, 24); host.Text = c.Host;
-            SetCue(host, "e.g. 192.168.1.50, steamdeck.local, or a Tailscale name"); Controls.Add(host); y += 36;
+            SetCue(host, "e.g. steamdeck.local - list several and pick one from the tray menu"); Controls.Add(host); y += 36;
 
             AddLabel("Microphone", y); y += 20;
             micBox.DropDownStyle = ComboBoxStyle.DropDownList; micBox.SetBounds(14, y, 430, 24);
@@ -556,7 +594,7 @@ namespace MicLink
 
     internal static class Program
     {
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
         public const string Url = "https://github.com/hoenchioma/miclink";
 
         [STAThread]

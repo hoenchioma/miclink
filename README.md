@@ -67,7 +67,7 @@ rather look first, grab `install-receiver.sh` and `miclink-receiver.flatpak` fro
 **2. Windows:** download and run `MicLink-Setup.exe` from the
 [releases page](https://github.com/hoenchioma/miclink/releases/latest). It installs for your
 user only. It isn't code-signed, so SmartScreen will complain: *More info → Run anyway*.
-On first start it opens Settings. Put one of the addresses from step 1 in **Receiver**
+On first start it opens Settings. Put one of the addresses from step 1 in **Receivers**
 and save. There's also a portable `MicLink.exe` if you don't want to install anything.
 
 **3. Use it:** open Steam Link and connect. The tray icon goes green, and on the Steam
@@ -81,6 +81,11 @@ sending, **red** = muted, **orange** = something's wrong (hover over it to see w
 Right-click for the menu: mute, which mic to use, noise suppression on/off, when to send,
 start with Windows. Left-click opens Settings (display name, receiver address, trigger
 programs, and a mic level meter so you can check it's hearing you).
+
+**More than one SteamOS device?** List them all in **Receivers**, separated by commas
+(e.g. `steammachine.local, steamdeck.local`), then pick the one you're streaming from
+under **Send to** in the right-click menu. MicLink only sends to that one and remembers
+your choice.
 
 Settings are stored in `%APPDATA%\MicLink\config.ini`, and there's a small log next to it.
 
