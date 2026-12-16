@@ -28,8 +28,6 @@ namespace MicLink
         Thread thread;
         volatile bool stopping;
         UdpClient udp;
-        IPEndPoint target;
-        DateTime lastResolve = DateTime.MinValue;
 
         public volatile float Level;          // 0..1 peak of last frame (0 when muted)
         public volatile string Error;         // set if capture failed
@@ -37,6 +35,7 @@ namespace MicLink
         public volatile int SendErrors;
 
         public string DeviceId { get { return deviceId; } }
+        public string Host { get { return host; } }
 
         public Streamer(string deviceId, string host, int port, Func<string> displayName, Func<bool> muted, Func<bool> denoise)
         {
@@ -57,34 +56,57 @@ namespace MicLink
             thread.Start();
         }
 
-        DateTime lastFail = DateTime.MinValue;
+        DateTime lastResolve = DateTime.MinValue, lastFail = DateTime.MinValue;
+        volatile IPEndPoint target;
+        volatile bool resolving;
         public volatile bool Unresolved;     // receiver name could not be found
 
+        // Looks the name up in the background (every 30 s, or every 5 s while not
+        // found) so a slow DNS answer never holds up the audio.
         bool Resolve()
         {
-            if (target != null && (DateTime.UtcNow - lastResolve).TotalSeconds < 30) return true;
-            if (target == null && (DateTime.UtcNow - lastFail).TotalSeconds < 5) return false;   // back off
-            try
+            var now = DateTime.UtcNow;
+            bool due = target != null ? (now - lastResolve).TotalSeconds >= 30
+                                      : (now - lastFail).TotalSeconds >= 5;
+            if (due && !resolving)
             {
-                IPAddress ip;
-                if (!IPAddress.TryParse(host, out ip))
+                IPAddress literal;
+                if (IPAddress.TryParse(host, out literal))
                 {
-                    ip = null;
-                    foreach (var a in Dns.GetHostAddresses(host))
-                        if (a.AddressFamily == AddressFamily.InterNetwork) { ip = a; break; }
+                    target = new IPEndPoint(literal, port);
+                    lastResolve = now;
+                    Unresolved = false;
                 }
-                if (ip == null) { lastFail = DateTime.UtcNow; Unresolved = target == null; return target != null; }
-                target = new IPEndPoint(ip, port);
-                lastResolve = DateTime.UtcNow;
-                Unresolved = false;
-                return true;
+                else
+                {
+                    resolving = true;
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            IPAddress ip = null;
+                            foreach (var a in Dns.GetHostAddresses(host))
+                                if (a.AddressFamily == AddressFamily.InterNetwork) { ip = a; break; }
+                            if (ip != null)
+                            {
+                                target = new IPEndPoint(ip, port);
+                                lastResolve = DateTime.UtcNow;
+                                Unresolved = false;
+                            }
+                            else { lastFail = DateTime.UtcNow; Unresolved = target == null; }
+                        }
+                        catch { lastFail = DateTime.UtcNow; Unresolved = target == null; }
+                        finally { resolving = false; }
+                    });
+                }
             }
-            catch { lastFail = DateTime.UtcNow; Unresolved = target == null; return target != null; }
+            return target != null;
         }
 
         void Send(byte type, byte[] payload, int len)
         {
-            if (!Resolve()) { SendErrors++; return; }
+            var ep = Resolve() ? target : null;
+            if (ep == null) { SendErrors++; return; }
             var pkt = new byte[16 + len];
             Encoding.ASCII.GetBytes("MLNK", 0, 4, pkt, 0);
             pkt[4] = 1; pkt[5] = type;
@@ -92,7 +114,7 @@ namespace MicLink
             BitConverter.GetBytes(session).CopyTo(pkt, 8);
             BitConverter.GetBytes(seq++).CopyTo(pkt, 12);
             if (len > 0) Buffer.BlockCopy(payload, 0, pkt, 16, len);
-            try { udp.Send(pkt, pkt.Length, target); }
+            try { udp.Send(pkt, pkt.Length, ep); }
             catch { SendErrors++; target = null; }
         }
 
